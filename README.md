@@ -2,7 +2,17 @@
 
 A football scores, tables and match-prediction web app. Live scores are pushed to the browser over Server-Sent Events, and a statistical model (Poisson attack/defence ratings) predicts every club match.
 
-Built as a personal project with **FastAPI** and **React**. Data comes from the [football-data.org](https://www.football-data.org) free API.
+Built as a personal project with **FastAPI** and **React**. Kickoff is an independent project, not affiliated with any scores app. Data comes from the [football-data.org](https://www.football-data.org) free API.
+
+**Live demo:** https://kickoff-cm1h.onrender.com
+
+> The demo runs on a free host that sleeps when idle, so the first load can take up to a minute. Accounts are reset whenever the service restarts.
+
+<!-- Add screenshots: put images in docs/screenshots/ and uncomment
+![Matches page](docs/screenshots/matches.png)
+![Match prediction](docs/screenshots/prediction.png)
+![Model page](docs/screenshots/model.png)
+-->
 
 ## Features
 
@@ -15,6 +25,7 @@ Built as a personal project with **FastAPI** and **React**. Data comes from the 
 - **Prediction model** with a walk-forward backtest against a baseline (see below)
 - **User accounts and favourite teams:** sign up, log in, follow teams, and see each team's next match and latest result
 - **League search**, dark and light theme, and a demo mode that works without an API key
+- **Docker deployment:** one container serves both the API and the built frontend
 
 ## Architecture
 
@@ -32,6 +43,8 @@ flowchart LR
 ```
 
 The frontend never talks to football-data.org directly. The backend normalises the upstream responses into its own stable shapes, so the UI does not depend on the provider. All upstream calls go through one cache and a request budget, which keeps the app inside the free tier's limit of 10 requests per minute.
+
+In development, Vite serves the frontend and forwards `/api` calls to the backend. In production, the backend serves the built frontend itself, so the whole app is one service with one address.
 
 ## Live updates (SSE)
 
@@ -70,6 +83,7 @@ Built with the Python standard library only (SQLite, `hashlib`, `secrets`):
 - Failed logins are rate limited (8 per 10 minutes per IP and email).
 - Logging in with an unknown email does the same work as a wrong password.
 - IDs that go into upstream URLs are validated, and users can follow up to 30 teams.
+- The static file server cannot read files outside the built frontend folder, and wrong `/api/...` addresses return a JSON 404 instead of the web page.
 
 ## Tech stack
 
@@ -80,6 +94,7 @@ Built with the Python standard library only (SQLite, `hashlib`, `secrets`):
 | Live updates | Server-Sent Events (`EventSource`) |
 | Data | football-data.org v4 (free tier) |
 | Storage | SQLite (accounts and favourites) |
+| Deployment | Docker (multi-stage build), Render |
 | Tests | pytest (backend), Playwright (browser checks during development) |
 
 ## Run it locally
@@ -128,6 +143,23 @@ Never put the key in `.env.example` and never commit `.env` (it is already in `.
 | `CORS_ORIGINS` | Allowed frontend origins, comma separated | `http://localhost:5173` |
 | `DATABASE_PATH` | Where the SQLite accounts database lives | `backend/kickoff.db` |
 
+## Deployment
+
+The `Dockerfile` builds the React app in one stage, then runs the FastAPI backend in a slim Python image that also serves the built frontend. It runs as a non-root user and reads the `PORT` variable that hosting platforms set.
+
+Run it locally with Docker:
+
+```bash
+docker build -t kickoff .
+docker run -p 8000:8000 -e FOOTBALL_DATA_API_KEY=your_key kickoff
+```
+
+Then open http://localhost:8000.
+
+The live demo runs as a Docker web service on Render's free plan, with `FOOTBALL_DATA_API_KEY` set as an environment variable and `/api/health` as the health check. Every push to `main` redeploys it.
+
+When hosting behind a reverse proxy, turn off response buffering for `/api/stream/` so live updates are not delayed.
+
 ## Tests
 
 ```bash
@@ -135,12 +167,13 @@ cd backend
 python -m pytest -q
 ```
 
-The suite covers the cache, the prediction model (including leakage and backtest checks), the API, the real-API code paths with a fake upstream (no network needed), accounts and favourites, and the live stream.
+The suite covers the cache, the prediction model (including leakage and backtest checks), the API, the real-API code paths with a fake upstream (no network needed), accounts and favourites, the live stream, and the static file server.
 
 ## API overview
 
 | Endpoint | Description |
 |----------|-------------|
+| `GET /api/health` | Health check and demo-mode flag |
 | `GET /api/leagues` | Competitions |
 | `GET /api/leagues/{code}/standings` | Table (or group tables) |
 | `GET /api/matches?league=PL&date=YYYY-MM-DD` | Matches on a day |
@@ -156,12 +189,14 @@ The suite covers the cache, the prediction model (including leakage and backtest
 | `GET /api/favorites`, `PUT/DELETE /api/favorites/{team_id}` | Favourite teams |
 | `GET /api/favorites/matches` | Next match and latest result for each favourite |
 
-FastAPI also serves interactive docs at http://localhost:8000/docs.
+FastAPI also serves interactive docs at `/docs`.
 
 ## Project structure
 
 ```
 kickoff/
+  Dockerfile         # multi-stage build: frontend, then API + built frontend
+  .dockerignore
   backend/
     app/
       main.py        # routes, error handling, SSE endpoints
@@ -171,6 +206,7 @@ kickoff/
       live.py        # Server-Sent Events stream
       auth.py        # password hashing, sessions, login rate limit
       db.py          # SQLite schema
+      static.py      # serves the built frontend in production
       demo_data.py   # sample data for running without a key
     tests/
   frontend/
@@ -180,10 +216,10 @@ kickoff/
 ## Limitations and future work
 
 - Free-tier data: limited request rate and possible score delays. Lineups may not be included in the free plan.
-- Accounts have no email verification or password reset yet. The login token is kept in browser storage, so use HTTPS when deploying.
+- On the free host the database is not permanent, so accounts and favourites reset when the service restarts. A hosted database or a persistent disk would fix this.
+- Accounts have no email verification or password reset yet. The login token is kept in browser storage, so always use HTTPS.
 - Live streams run in one process. Running several backend workers would need a shared message layer such as Redis.
 - The model uses goals only. Ideas: expected goals (xG) data, injuries, Elo-style ratings, and a per-team prediction history page.
-- Deployment: when hosting, turn off response buffering for `/api/stream/` in the reverse proxy.
 
 ## Acknowledgements
 
