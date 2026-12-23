@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, Route, Routes, useParams, useSearchParams } from "react-router-dom";
-import { api, isoDay, shiftDay, useFetch, useLive } from "./api.js";
+import { Link, NavLink, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { api, useFetch, useLive } from "./api.js";
+import Home from "./Home.jsx";
 import SearchBox from "./SearchBox.jsx";
 import { LiveBadge, MatchRow, Status, TeamLink } from "./components.jsx";
 import { AuthPage, AuthProvider, FavoritesPage, FollowButton, UserMenu } from "./Account.jsx";
@@ -8,6 +9,7 @@ import { AuthPage, AuthProvider, FavoritesPage, FollowButton, UserMenu } from ".
 function Layout({ children }) {
   const [dark, setDark] = useState(() => localStorage.getItem("theme") !== "light");
   const health = useFetch(api.health, []);
+  const { pathname } = useLocation();
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -33,7 +35,7 @@ function Layout({ children }) {
       {health.data?.demo_mode && (
         <div className="banner">Demo mode: showing sample data. Add an API key in backend/.env for real data.</div>
       )}
-      <main>{children}</main>
+      <main className={pathname === "/" ? "wide" : ""}>{children}</main>
     </>
   );
 }
@@ -48,61 +50,6 @@ function LeagueTabs({ current, base, onlyModel = false }) {
         </Link>
       ))}
     </div>
-  );
-}
-
-function Home() {
-  // The chosen competition lives in the URL (?league=CL) so search results can link to it
-  const [params, setParams] = useSearchParams();
-  const league = params.get("league") || "PL";
-  const setLeague = (code) => setParams({ league: code });
-  const today = isoDay(0);
-  const [day, setDay] = useState(today);
-  const leagues = useFetch(api.leagues, []);
-  // Today: the server pushes changes over a live stream (SSE). Other days: one normal request.
-  const matches = useLive(
-    () => api.matches(league, day),
-    api.streamMatches(league, day),
-    [league, day],
-    day === today
-  );
-
-  return (
-    <>
-      <div className="tabs">
-        {(leagues.data || []).map((l) => (
-          <button key={l.code} className={l.code === league ? "tab active" : "tab"} onClick={() => setLeague(l.code)}>
-            {l.name}
-          </button>
-        ))}
-      </div>
-      <div className="daybar">
-        <button className="ghost" onClick={() => setDay(shiftDay(day, -1))}>&larr;</button>
-        <div className="daypick">
-          <input
-            type="date"
-            className="datepick"
-            value={day}
-            onChange={(e) => e.target.value && setDay(e.target.value)}
-          />
-          {day !== today && (
-            <button className="ghost" onClick={() => setDay(today)}>Today</button>
-          )}
-        </div>
-        <button className="ghost" onClick={() => setDay(shiftDay(day, 1))}>&rarr;</button>
-      </div>
-      <Status state={matches} />
-      <LiveBadge live={matches.live} change={matches.change} />
-      <div className="card">
-        {matches.data?.length === 0 && <p className="muted pad">No matches on this day.</p>}
-        {matches.data?.map((m) => <MatchRow key={m.id} m={m} />)}
-      </div>
-      <p className="muted small">
-        <Link to={`/competition/${league}`} className="underline">
-          See the latest results and upcoming matches of this competition &rarr;
-        </Link>
-      </p>
-    </>
   );
 }
 
