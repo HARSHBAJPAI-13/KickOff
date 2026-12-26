@@ -5,7 +5,7 @@ A football scores, tables and match-prediction web app. Live scores are pushed t
 **Live demo:** https://kickoff-cm1h.onrender.com
 (Hosted on a free plan: the first load after a quiet period can take up to a minute while the server wakes up.)
 
-Built as a personal project with **FastAPI** and **React**.
+Built as a personal project with **FastAPI** and **React**. Kickoff is an independent project, not affiliated with any scores app. Data comes from the [football-data.org](https://www.football-data.org) free API.
 
 <!-- Add screenshots: put images in docs/screenshots/ and uncomment
 ![Home page](docs/screenshots/home.png)

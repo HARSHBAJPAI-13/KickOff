@@ -60,7 +60,11 @@ async def rate_limited(_, exc: provider.RateLimited):
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "demo_mode": provider.using_demo()}
+    return {
+        "status": "ok",
+        "demo_mode": provider.using_demo(),
+        "storage": "postgres" if db.database_url() else "sqlite",
+    }
 
 
 @app.get("/api/leagues")

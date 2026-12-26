@@ -16,7 +16,6 @@ import hashlib
 import hmac
 import re
 import secrets
-import sqlite3
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
@@ -81,13 +80,13 @@ def public_user(row) -> dict:
 def create_user(email: str, name: str, password: str) -> dict:
     with db.connect() as c:
         try:
-            cur = c.execute(
+                new_id = c.insert(
                 "INSERT INTO users (email, email_key, name, password_hash) VALUES (?, ?, ?, ?)",
                 (email, canonical_email(email), name, hash_password(password)),
             )
-        except sqlite3.IntegrityError:
+        except db.IntegrityError:
             raise EmailTaken()  # same address, or another spelling of the same mailbox
-        return public_user(c.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone())
+        return public_user(c.execute("SELECT * FROM users WHERE id = ?", (new_id,)).fetchone())
 
 
 def login_with_google(sub: str, email: str, name: str) -> dict:
@@ -112,11 +111,11 @@ def login_with_google(sub: str, email: str, name: str) -> dict:
                 c.execute("UPDATE users SET google_sub = ?, password_hash = ? WHERE id = ?", (sub, LOCKED, row["id"]))
                 c.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
             else:
-                cur = c.execute(
+                                new_id = c.insert(
                     "INSERT INTO users (email, email_key, google_sub, name, password_hash) VALUES (?, ?, ?, ?, ?)",
                     (email, key, sub, name, LOCKED),
                 )
-                row = c.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+                row = c.execute("SELECT * FROM users WHERE id = ?", (new_id,)).fetchone()
         return public_user(row)
 
 
