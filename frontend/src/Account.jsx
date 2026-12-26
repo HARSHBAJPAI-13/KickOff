@@ -38,7 +38,12 @@ export function AuthProvider({ children }) {
     setUser(user);
   };
   const login = async (email, password) => finish(await api.login(email, password));
-  const signup = async (email, password, name) => finish(await api.signup(email, password, name));
+  const signup = async (email, password, name) => {
+    const r = await api.signup(email, password, name);
+    if (r.token) finish(r);
+    return r; // { verify: true, email, sent } when an emailed code is needed first
+  };
+  const verifyEmail = async (email, code) => finish(await api.verify(email, code));
   const loginWithGoogle = async (credential) => finish(await api.google(credential));
   const logout = async () => {
     try {
@@ -64,7 +69,7 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, ready, favorites, isFavorite, toggleFavorite, login, signup, loginWithGoogle, logout }}
+      value={{ user, ready, favorites, isFavorite, toggleFavorite, login, signup, verifyEmail, loginWithGoogle, logout }}
     >
       {children}
     </AuthContext.Provider>
@@ -186,10 +191,87 @@ function GoogleButton({ clientId, onCredential, onError }) {
   return <div className="googlebtn" ref={box} />;
 }
 
+/** Asks for the 6-digit code we emailed. Verifying also logs the person in. */
+function VerifyForm({ email, sent, onBack }) {
+  const { verifyEmail } = useAuth();
+  const [code, setCode] = useState("");
+  const [error, setError] = useState(sent ? "" : "We could not send the email. Press Resend code to try again.");
+  const [info, setInfo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [wait, setWait] = useState(sent ? 60 : 0); // seconds until Resend is allowed again
+
+  useEffect(() => {
+    if (wait <= 0) return undefined;
+    const t = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setInfo("");
+    setBusy(true);
+    try {
+      await verifyEmail(email, code.trim());
+    } catch (err) {
+      setError(err.detail || "Something went wrong. Is the backend running?");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resend = async () => {
+    setError("");
+    setInfo("");
+    try {
+      await api.resend(email);
+      setInfo("If that address needs a code, a new one is on its way.");
+      setWait(60);
+    } catch (err) {
+      setError(err.detail || "Could not send a new code.");
+    }
+  };
+
+  return (
+    <form className="card pad authform" onSubmit={submit}>
+      <h2 className="teamname">Check your email</h2>
+      <p className="muted small">
+        We sent a 6-digit code to <b>{email}</b>. It expires in 10 minutes. Check your spam folder too.
+      </p>
+      <label>
+        Code
+        <input
+          value={code}
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+          inputMode="numeric"
+          pattern="[0-9]*"
+          maxLength={6}
+          autoComplete="one-time-code"
+          autoFocus
+          required
+          className="codeinput"
+        />
+      </label>
+      {error && <p className="error">{error}</p>}
+      {info && <p className="muted small">{info}</p>}
+      <button className="primary" type="submit" disabled={busy || code.length < 6}>
+        {busy ? "Checking..." : "Verify and continue"}
+      </button>
+      <div className="row">
+        <button type="button" className="ghost" onClick={resend} disabled={wait > 0}>
+          {wait > 0 ? `Resend code (${wait}s)` : "Resend code"}
+        </button>
+        <button type="button" className="ghost" onClick={onBack}>Use a different email</button>
+      </div>
+    </form>
+  );
+}
+
 /** One page for both /login and /signup. */
 export function AuthPage({ mode }) {
   const { user, login, signup, loginWithGoogle } = useAuth();
   const googleId = useGoogleClientId();
+  const [pending, setPending] = useState(null); // { email, sent } while waiting for the emailed code
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -202,7 +284,8 @@ export function AuthPage({ mode }) {
   useEffect(() => {
     if (user) navigate("/favorites", { replace: true });
   }, [user, navigate]);
-    const onGoogle = async (credential) => {
+
+  const onGoogle = async (credential) => {
     setError("");
     try {
       await loginWithGoogle(credential);
@@ -220,19 +303,32 @@ export function AuthPage({ mode }) {
     }
     setBusy(true);
     try {
-      if (isSignup) await signup(email, password, name);
-      else await login(email, password);
+      if (isSignup) {
+        const r = await signup(email, password, name);
+        if (r.verify) setPending({ email: r.email, sent: r.sent });
+      } else {
+        await login(email, password);
+      }
     } catch (err) {
-      setError(err.detail || "Something went wrong. Is the backend running?");
+      if (err.status === 403 && !isSignup) {
+        // right password, email not confirmed yet: send a fresh code and ask for it
+        const addr = email.trim().toLowerCase();
+        api.resend(addr).catch(() => {});
+        setPending({ email: addr, sent: true });
+      } else {
+        setError(err.detail || "Something went wrong. Is the backend running?");
+      }
     } finally {
       setBusy(false);
     }
   };
 
+  if (pending) return <VerifyForm email={pending.email} sent={pending.sent} onBack={() => setPending(null)} />;
+
   return (
     <form className="card pad authform" onSubmit={submit}>
       <h2 className="teamname">{isSignup ? "Create account" : "Log in"}</h2>
-            {googleId && (
+      {googleId && (
         <>
           <GoogleButton clientId={googleId} onCredential={onGoogle} onError={setError} />
           <div className="or"><span>or</span></div>

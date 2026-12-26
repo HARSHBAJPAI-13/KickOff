@@ -2,7 +2,7 @@ import os
 import re
 from datetime import date
 from pathlib import Path
-
+from . import auth, day, db, google_login, live, provider, static, verify  # noqa: E402  (after load_dotenv so env is ready)
 import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -221,17 +221,22 @@ def current_user(authorization: str | None = Header(default=None)) -> dict:
 
 
 @app.post("/api/auth/signup", status_code=201)
-def signup(body: SignupBody):
+def signup(body: SignupBody, request: Request):
     email = auth.normalize_email(body.email)
     if email is None:
         raise HTTPException(422, "Enter a valid email address")
     name = (body.name or "").strip() or email.split("@")[0]
+    need_code = verify.enabled()
+    if need_code:
+        verify.check_rate(request)
     try:
-        user = auth.create_user(email, name, body.password)
+        user = auth.create_user(email, name, body.password, verified=not need_code)
     except auth.EmailTaken:
         raise HTTPException(409, "An account with this email already exists")
+    if need_code:  # no login yet: the visitor must enter the emailed code first
+        sent = verify.start(user["id"], user["email"])
+        return {"verify": True, "email": user["email"], "sent": sent}
     return {"token": auth.create_session(user["id"]), "user": user}
-
 
 @app.post("/api/auth/login")
 def login(body: LoginBody, request: Request):
@@ -239,7 +244,11 @@ def login(body: LoginBody, request: Request):
     key = f"{request.client.host if request.client else '?'}:{email}"
     if auth.too_many_failures(key):
         raise HTTPException(429, "Too many failed attempts. Try again in a few minutes.")
-    user = auth.authenticate(email, body.password)
+    try:
+        user = auth.authenticate(email, body.password)
+    except auth.NotVerified:
+        auth.clear_failures(key)
+        raise HTTPException(403, "Please verify your email first. We can send you a new code.")
     if not user:
         auth.record_failure(key)
         raise HTTPException(401, "Invalid email or password")
@@ -348,7 +357,7 @@ async def favorite_matches(user: dict = Depends(current_user)):
 # ---------------------------------------------------- all-competitions day view
 app.include_router(day.router)
 app.include_router(google_login.router)
-
+app.include_router(verify.router)
 
 # ------------------------------------------- serve the built frontend (production)
 # Must stay at the very end so every /api route above takes priority.

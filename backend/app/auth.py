@@ -11,6 +11,8 @@ Design choices (all standard library, no extra packages):
   password or with Google.
 - Google sign-in: accounts made through Google (or linked to Google) have no usable
   password: their stored hash is a locked marker that never matches anything.
+- Email verification (see verify.py): a password account can stay "pending" until the
+  emailed code is entered.
 """
 import hashlib
 import hmac
@@ -32,6 +34,10 @@ _TS = "%Y-%m-%d %H:%M:%S"
 
 class EmailTaken(Exception):
     pass
+
+
+class NotVerified(Exception):
+    """Right password, but the email address has not been confirmed with a code yet."""
 
 
 LOCKED = "!"  # stored instead of a password hash: verify_password() can never match it
@@ -77,12 +83,23 @@ def public_user(row) -> dict:
     return {"id": row["id"], "email": row["email"], "name": row["name"]}
 
 
-def create_user(email: str, name: str, password: str) -> dict:
+def create_user(email: str, name: str, password: str, verified: bool = True) -> dict:
+    """verified=False creates a pending account that must confirm its email with a code.
+
+    A pending (never confirmed) account does not block its mailbox: signing up again with that
+    address replaces it. Only the real owner of the mailbox can finish verifying, so nobody can
+    reserve someone else's address.
+    """
+    key = canonical_email(email)
     with db.connect() as c:
+        c.execute(
+            "DELETE FROM users WHERE (email_key = ? OR email = ?) AND email_verified = 0 AND google_sub IS NULL",
+            (key, email),
+        )
         try:
             new_id = c.insert(
-                "INSERT INTO users (email, email_key, name, password_hash) VALUES (?, ?, ?, ?)",
-                (email, canonical_email(email), name, hash_password(password)),
+                "INSERT INTO users (email, email_key, name, password_hash, email_verified) VALUES (?, ?, ?, ?, ?)",
+                (email, key, name, hash_password(password), 1 if verified else 0),
             )
         except db.IntegrityError:
             raise EmailTaken()  # same address, or another spelling of the same mailbox
@@ -108,8 +125,12 @@ def login_with_google(sub: str, email: str, name: str) -> dict:
             if row is not None:
                 if row["google_sub"] and row["google_sub"] != sub:
                     raise EmailTaken()  # that mailbox already belongs to a different Google account
-                c.execute("UPDATE users SET google_sub = ?, password_hash = ? WHERE id = ?", (sub, LOCKED, row["id"]))
+                c.execute(
+                    "UPDATE users SET google_sub = ?, password_hash = ?, email_verified = 1 WHERE id = ?",
+                    (sub, LOCKED, row["id"]),  # Google has confirmed this mailbox
+                )
                 c.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+                c.execute("DELETE FROM email_codes WHERE user_id = ?", (row["id"],))
             else:
                 new_id = c.insert(
                     "INSERT INTO users (email, email_key, google_sub, name, password_hash) VALUES (?, ?, ?, ?, ?)",
@@ -125,7 +146,11 @@ def authenticate(email: str, password: str) -> dict | None:
     if row is None:
         verify_password(password, _dummy_hash())  # same work whether or not the email exists
         return None
-    return public_user(row) if verify_password(password, row["password_hash"]) else None
+    if not verify_password(password, row["password_hash"]):
+        return None
+    if not row["email_verified"]:
+        raise NotVerified()
+    return public_user(row)
 
 
 # ----------------------------------------------------------------- sessions

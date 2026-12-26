@@ -224,3 +224,5 @@ main.wide { max-width: 1280px; }
 .googlebtn { display: flex; justify-content: center; min-height: 44px; }
 .or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+/* email code box */
+.codeinput { font-size: 24px; letter-spacing: 8px; text-align: center; }

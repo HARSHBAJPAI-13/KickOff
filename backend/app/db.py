@@ -36,12 +36,20 @@ CREATE TABLE IF NOT EXISTS users (
     google_sub    TEXT,
     name          TEXT NOT NULL,
     password_hash TEXT NOT NULL,
+    email_verified INTEGER NOT NULL DEFAULT 1,
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS email_codes (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    code_hash  TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    sent_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS favorites (
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -62,12 +70,21 @@ CREATE TABLE IF NOT EXISTS users (
     google_sub    TEXT UNIQUE,
     name          TEXT NOT NULL,
     password_hash TEXT NOT NULL,
+    email_verified INTEGER NOT NULL DEFAULT 1,
     created_at    TEXT NOT NULL DEFAULT ({_NOW_TEXT})
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified INTEGER NOT NULL DEFAULT 1;
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS email_codes (
+    user_id    BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    code_hash  TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    sent_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS favorites (
     user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -173,6 +190,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN email_key TEXT")
     if "google_sub" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN google_sub TEXT")
+    if "email_verified" not in cols:  # accounts made before verification existed count as verified
+        conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
     # Fill in the canonical key for existing accounts. If two old accounts turn out to be the
     # same mailbox, the older one keeps the key and the newer one is left without (still works).
     taken = {r[0] for r in conn.execute("SELECT email_key FROM users WHERE email_key IS NOT NULL")}
