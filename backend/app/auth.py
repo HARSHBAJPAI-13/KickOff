@@ -80,7 +80,7 @@ def public_user(row) -> dict:
 def create_user(email: str, name: str, password: str) -> dict:
     with db.connect() as c:
         try:
-                new_id = c.insert(
+            new_id = c.insert(
                 "INSERT INTO users (email, email_key, name, password_hash) VALUES (?, ?, ?, ?)",
                 (email, canonical_email(email), name, hash_password(password)),
             )
@@ -111,7 +111,7 @@ def login_with_google(sub: str, email: str, name: str) -> dict:
                 c.execute("UPDATE users SET google_sub = ?, password_hash = ? WHERE id = ?", (sub, LOCKED, row["id"]))
                 c.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
             else:
-                                new_id = c.insert(
+                new_id = c.insert(
                     "INSERT INTO users (email, email_key, google_sub, name, password_hash) VALUES (?, ?, ?, ?, ?)",
                     (email, key, sub, name, LOCKED),
                 )
