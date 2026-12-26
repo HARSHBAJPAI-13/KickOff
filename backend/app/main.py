@@ -12,9 +12,9 @@ from pydantic import BaseModel, Field
 
 load_dotenv()
 
-from . import auth, day, db, live, provider, static  # noqa: E402  (after load_dotenv so env is ready)
+from . import auth, day, db, google_login, live, provider, static  # noqa: E402  (after load_dotenv so env is ready)
 
-app = FastAPI(title="Kickoff API", version="0.6.0")
+app = FastAPI(title="Kickoff API", version="0.7.0")
 
 origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")]
 app.add_middleware(
@@ -343,6 +343,7 @@ async def favorite_matches(user: dict = Depends(current_user)):
 
 # ---------------------------------------------------- all-competitions day view
 app.include_router(day.router)
+app.include_router(google_login.router)
 
 
 # ------------------------------------------- serve the built frontend (production)

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, getToken, setToken, useFetch } from "./api.js";
 import { MatchRow, TeamLink } from "./components.jsx";
@@ -39,6 +39,7 @@ export function AuthProvider({ children }) {
   };
   const login = async (email, password) => finish(await api.login(email, password));
   const signup = async (email, password, name) => finish(await api.signup(email, password, name));
+  const loginWithGoogle = async (credential) => finish(await api.google(credential));
   const logout = async () => {
     try {
       await api.logout();
@@ -63,7 +64,7 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, ready, favorites, isFavorite, toggleFavorite, login, signup, logout }}
+      value={{ user, ready, favorites, isFavorite, toggleFavorite, login, signup, loginWithGoogle, logout }}
     >
       {children}
     </AuthContext.Provider>
@@ -118,9 +119,77 @@ export function FollowButton({ id, name }) {
   );
 }
 
+/** The Google client ID from the backend, or "" when Google login is switched off. */
+function useGoogleClientId() {
+  const [id, setId] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .config()
+      .then((c) => !cancelled && setId(c.google_client_id || ""))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return id;
+}
+
+let googleScript = null;
+function loadGoogleScript() {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  if (!googleScript) {
+    googleScript = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "https://accounts.google.com/gsi/client";
+      s.async = true;
+      s.onload = resolve;
+      s.onerror = () => {
+        googleScript = null; // allow a retry later
+        reject(new Error("Could not load Google sign-in"));
+      };
+      document.head.appendChild(s);
+    });
+  }
+  return googleScript;
+}
+
+/** Google's own "Continue with Google" button. Hands us an ID token, which the backend verifies. */
+function GoogleButton({ clientId, onCredential, onError }) {
+  const box = useRef(null);
+  const cb = useRef({ onCredential, onError });
+  cb.current = { onCredential, onError };
+
+  useEffect(() => {
+    let cancelled = false;
+    loadGoogleScript()
+      .then(() => {
+        if (cancelled || !box.current) return;
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: (resp) => cb.current.onCredential(resp.credential),
+        });
+        window.google.accounts.id.renderButton(box.current, {
+          theme: "outline",
+          size: "large",
+          text: "continue_with",
+          shape: "pill",
+          width: 300,
+        });
+      })
+      .catch(() => !cancelled && cb.current.onError("Google sign-in could not be loaded. Use email instead."));
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId]);
+
+  return <div className="googlebtn" ref={box} />;
+}
+
 /** One page for both /login and /signup. */
 export function AuthPage({ mode }) {
-  const { user, login, signup } = useAuth();
+  const { user, login, signup, loginWithGoogle } = useAuth();
+  const googleId = useGoogleClientId();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -133,6 +202,14 @@ export function AuthPage({ mode }) {
   useEffect(() => {
     if (user) navigate("/favorites", { replace: true });
   }, [user, navigate]);
+    const onGoogle = async (credential) => {
+    setError("");
+    try {
+      await loginWithGoogle(credential);
+    } catch (err) {
+      setError(err.detail || "Google sign-in failed. Please try again.");
+    }
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -155,6 +232,12 @@ export function AuthPage({ mode }) {
   return (
     <form className="card pad authform" onSubmit={submit}>
       <h2 className="teamname">{isSignup ? "Create account" : "Log in"}</h2>
+            {googleId && (
+        <>
+          <GoogleButton clientId={googleId} onCredential={onGoogle} onError={setError} />
+          <div className="or"><span>or</span></div>
+        </>
+      )}
       {isSignup && (
         <label>
           Name (optional)

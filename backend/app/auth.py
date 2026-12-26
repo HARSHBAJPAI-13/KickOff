@@ -7,6 +7,10 @@ Design choices (all standard library, no extra packages):
   stored, so a leaked database cannot be used to log in. Logging out deletes
   the session, so tokens can be revoked (unlike a plain JWT).
 - Repeated failed logins are rate limited.
+- One mailbox = one account (see emails.py), whether the person signs up with a
+  password or with Google.
+- Google sign-in: accounts made through Google (or linked to Google) have no usable
+  password: their stored hash is a locked marker that never matches anything.
 """
 import hashlib
 import hmac
@@ -18,6 +22,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 
 from . import db
+from .emails import canonical_email
 
 ITERATIONS = 600_000
 SESSION_DAYS = 30
@@ -28,6 +33,9 @@ _TS = "%Y-%m-%d %H:%M:%S"
 
 class EmailTaken(Exception):
     pass
+
+
+LOCKED = "!"  # stored instead of a password hash: verify_password() can never match it
 
 
 # ---------------------------------------------------------------- passwords
@@ -74,12 +82,42 @@ def create_user(email: str, name: str, password: str) -> dict:
     with db.connect() as c:
         try:
             cur = c.execute(
-                "INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?)",
-                (email, name, hash_password(password)),
+                "INSERT INTO users (email, email_key, name, password_hash) VALUES (?, ?, ?, ?)",
+                (email, canonical_email(email), name, hash_password(password)),
             )
         except sqlite3.IntegrityError:
-            raise EmailTaken()
+            raise EmailTaken()  # same address, or another spelling of the same mailbox
         return public_user(c.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone())
+
+
+def login_with_google(sub: str, email: str, name: str) -> dict:
+    """Find or create the user for a VERIFIED Google identity.
+
+    - Known Google ID: that user.
+    - Same mailbox as an existing account: link Google to it. Password sign-ups never verified the
+      email, so the old password is switched off and old sessions are revoked. Otherwise someone
+      could pre-register a victim's address with a password they know.
+    - Otherwise: create a new account.
+    """
+    email = email.strip().lower()
+    key = canonical_email(email)
+    name = (name or "").strip()[:50] or email.split("@")[0]
+    with db.connect() as c:
+        row = c.execute("SELECT * FROM users WHERE google_sub = ?", (sub,)).fetchone()
+        if row is None:
+            row = c.execute("SELECT * FROM users WHERE email_key = ? OR email = ?", (key, email)).fetchone()
+            if row is not None:
+                if row["google_sub"] and row["google_sub"] != sub:
+                    raise EmailTaken()  # that mailbox already belongs to a different Google account
+                c.execute("UPDATE users SET google_sub = ?, password_hash = ? WHERE id = ?", (sub, LOCKED, row["id"]))
+                c.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+            else:
+                cur = c.execute(
+                    "INSERT INTO users (email, email_key, google_sub, name, password_hash) VALUES (?, ?, ?, ?, ?)",
+                    (email, key, sub, name, LOCKED),
+                )
+                row = c.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return public_user(row)
 
 
 def authenticate(email: str, password: str) -> dict | None:

@@ -220,3 +220,7 @@ main.wide { max-width: 1280px; }
   .fxcomp { display: none; }
   .pill { padding: 3px 6px; font-size: 11px; }
 }
+/* Google sign-in */
+.googlebtn { display: flex; justify-content: center; min-height: 44px; }
+.or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
